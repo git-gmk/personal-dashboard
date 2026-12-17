@@ -27,7 +27,7 @@
 *{box-sizing:border-box}
 body{margin:0;font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased;background:var(--bg);position:relative;min-height:100vh}
 button,input,select,textarea{font:inherit;color:inherit}
-button{cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:7px;padding:6px 11px;font-weight:550;transition:background .15s,border-color .15s,box-shadow .15s}
+button{white-space:nowrap;cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:7px;padding:6px 11px;font-weight:550;transition:background .15s,border-color .15s,box-shadow .15s}
 button:hover{border-color:#bfcbdb;background:var(--blue-50)}
 button:disabled{opacity:.4;cursor:default}
 button.primary{background:linear-gradient(180deg,#2b86ea,#1c66cf);border-color:#1b62c7;color:#fff;box-shadow:0 1px 2px rgba(10,31,68,.2),inset 0 1px 0 rgba(255,255,255,.18)}
@@ -152,8 +152,17 @@ main{position:relative;z-index:1;padding:26px 24px 64px;max-width:1500px;margin:
 .sug .task{border-bottom-color:#dde8f8}
 .sug-h{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--navy-700);margin-bottom:2px}
 .sug-h button{text-transform:none;letter-spacing:0}
-.addrow{display:grid;grid-template-columns:1fr auto auto auto;gap:6px;margin-bottom:12px}
+.addrow{display:grid;grid-template-columns:minmax(140px,1fr) auto auto auto auto;gap:6px;margin-bottom:12px}
 @media (max-width:760px){.addrow{grid-template-columns:1fr 1fr}.addrow input[type=text],.addrow button{grid-column:1/-1}}
+.grp.clickable{cursor:pointer}.grp.clickable:hover{color:var(--navy-700)}
+.rec{color:var(--blue-600);font-weight:600}
+.streak{color:#a05a00;font-weight:650}
+.adder input[type=number]{width:84px;flex:none}
+.hf>label{align-self:start;padding-top:6px}
+.adder .tot{font-size:13px;white-space:nowrap}.adder .tot b{font-size:15px;color:var(--navy-900)}
+.tile .sm{padding:1px 7px}
+.daychip{display:inline-flex;align-items:center;gap:4px;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:3px 9px;cursor:pointer;color:var(--text)}
+.daychip input{width:auto;margin:0}
 .grp{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);margin:12px 0 2px}
 .due-bad{color:var(--crit);font-weight:600} .due-soon{color:#a05a00;font-weight:600}
 
@@ -168,7 +177,7 @@ main{position:relative;z-index:1;padding:26px 24px 64px;max-width:1500px;margin:
 .sw{width:10px;height:10px;border-radius:3px;display:inline-block;flex:none}
 
 /* habit form */
-.hf{display:grid;grid-template-columns:96px 1fr;gap:9px 10px;align-items:center}
+.hf{display:grid;grid-template-columns:82px 1fr;gap:9px 10px;align-items:center}
 .hf>*{min-width:0}
 .hf label{font-size:12px;color:var(--muted);font-weight:600}
 .hf .row input[type=number]{width:70px;flex:none}
@@ -285,7 +294,7 @@ svg text{font-family:inherit}
    (see the setup guide). It can also be entered in Settings per device.
    ===================================================================== */
 const CONFIG = {
-  GOOGLE_CLIENT_ID: '143292405724-iiugduna95mek8sadn6b6empfn4phr3c.apps.googleusercontent.com',
+  GOOGLE_CLIENT_ID: '',
 };
 
 const SCOPES = [
@@ -353,7 +362,7 @@ const store = {
 function defaultData() {
   const tid = uid();
   return {
-    version: 2, updatedAt: 0,
+    version: 3, updatedAt: 0,
     settings: {
       wake: { start: 7, end: 23 }, units: 'lb', calMap: {},
       goals: { cal: 2400, protein: 150, apps: 5, chats: 2 },
@@ -367,7 +376,7 @@ function defaultData() {
       id: uid(), termId: tid, code, name: '', color: i, note: '', info: '',
       keywords: [code.split(' ').pop()], targetHours: '', gradeCats: [], items: [],
     })),
-    tasks: [], dismissed: [], habits: {},
+    tasks: [], recurring: [], dismissed: [], habits: {},
     body: { weight: [], bench: [], squat: [], deadlift: [] },
     companies: [], contacts: [], meta: {},
   };
@@ -387,6 +396,11 @@ function migrate(o) {
   r.meta = { ...(o.meta || {}) };
   for (const k of ['tasks', 'dismissed', 'companies', 'contacts']) if (!Array.isArray(r[k])) r[k] = [];
   if (!r.habits) r.habits = {};
+  if (!Array.isArray(r.recurring)) r.recurring = [];
+  if ((o.version || 1) < 3) { /* applications now live in a counter: seed it from positions already marked applied */
+    for (const c of r.companies || []) if (c.applied) { const h = r.habits[c.applied] || (r.habits[c.applied] = {}); h.apps = (+h.apps || 0) + 1; (h.appsLog = h.appsLog || []).push(1); }
+    r.version = 3;
+  }
   return r;
 }
 
@@ -721,6 +735,54 @@ function medTotals() {
 }
 function workoutsInWeek(wkStr) { let n = 0; for (let i = 0; i < 7; i++) if (H(ymd(addDays(pd(wkStr), i))).workout) n++; return n; }
 
+/* ---------- additive counters ---------- */
+function addTo(d, k, n) {
+  const h = D.habits[d] || (D.habits[d] = {});
+  if (!Array.isArray(h[k + 'Log'])) h[k + 'Log'] = isNum(h[k]) && +h[k] > 0 ? [+h[k]] : [];
+  h[k] = Math.round(((+h[k] || 0) + n) * 10) / 10; h[k + 'Log'].push(n);
+}
+function undoFrom(d, k) {
+  const h = D.habits[d]; if (!h) return null;
+  if (!Array.isArray(h[k + 'Log']) || !h[k + 'Log'].length) { if (isNum(h[k]) && +h[k] > 0) h[k + 'Log'] = [+h[k]]; else return null; }
+  const n = h[k + 'Log'].pop(); h[k] = Math.max(0, Math.round(((+h[k] || 0) - n) * 10) / 10);
+  if (!h[k]) delete h[k]; return n;
+}
+const weekSum = (k, wk) => { let n = 0; for (let i = 0; i < 7; i++) n += +H(ymd(addDays(pd(wk), i)))[k] || 0; return n; };
+
+/* ---------- recurring tasks ---------- */
+const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const dow = ds => (pd(ds).getDay() + 6) % 7; // Monday = 0
+function recDue(r, ds) {
+  if (r.paused || ds < r.created) return false;
+  if (r.freq === 'daily' || r.freq === 'weekly-any') return true;
+  if (r.freq === 'weekdays') return dow(ds) < 5;
+  if (r.freq === 'weekly') return (r.days || []).includes(dow(ds));
+  return false;
+}
+function recDone(r, ds) {
+  if (r.freq === 'weekly-any') { const ws = ymd(weekStart(pd(ds))), we = ymd(addDays(pd(ws), 6)); return r.done.some(x => x >= ws && x <= we); }
+  return r.done.includes(ds);
+}
+function recLabel(r) {
+  if (r.freq === 'daily') return 'Every day';
+  if (r.freq === 'weekdays') return 'Weekdays';
+  if (r.freq === 'weekly-any') return 'Once a week';
+  const ds = [...(r.days || [])].sort(); return ds.length === 7 ? 'Every day' : ds.length ? 'Every ' + ds.map(i => DOW[i]).join(', ') : 'Weekly (no day set)';
+}
+function recNext(r) { let d = new Date(); for (let i = 0; i < 14; i++) { const ds = ymd(d); if (recDue(r, ds) && !recDone(r, ds)) return ds; d = addDays(d, 1); } return ymd(d); }
+function recStreak(r) {
+  let n = 0;
+  if (r.freq === 'weekly-any') {
+    let ws = weekStart(new Date()); if (!recDone(r, ymd(ws))) ws = addDays(ws, -7);
+    while (n < 520 && ymd(addDays(ws, 6)) >= r.created && recDone(r, ymd(ws))) { n++; ws = addDays(ws, -7); }
+    return n;
+  }
+  let d = new Date(); const t = ymd(d);
+  if (!(recDue(r, t) && recDone(r, t))) d = addDays(d, -1);
+  for (let i = 0; i < 800; i++) { const ds = ymd(d); if (ds < r.created) break; if (recDue(r, ds)) { if (recDone(r, ds)) n++; else break; } d = addDays(d, -1); }
+  return n;
+}
+
 /* =====================================================================
    RENDERING
    ===================================================================== */
@@ -758,7 +820,7 @@ const notConnected = what => `<div class="empty">${what}<br><button class="sm pr
 /* ---------- Today ---------- */
 function vToday() {
   const t = today(), ts = termStatus(activeTerm()), wk = ymd(weekStart(new Date()));
-  const openNow = D.tasks.filter(x => !x.done && (!x.due || x.due <= t)).length;
+  const openNow = D.tasks.filter(x => !x.done && (!x.due || x.due <= t)).length + D.recurring.filter(r => recDue(r, t) && !recDone(r, t)).length;
   const dues = [];
   for (const c of termCourses()) for (const it of c.items) if (!it.done && it.due && it.due >= t) dues.push({ due: it.due, label: `${c.code.split(' ').pop()} ${it.title}` });
   for (const co of D.companies) if (co.stage !== 'Closed' && co.due && co.due >= t) dues.push({ due: co.due, label: co.company });
@@ -822,18 +884,34 @@ function taskRow(t) {
     <button class="ghost sm" onclick="A.editTask('${t.id}')" title="Edit">✎</button>
   </li>`;
 }
+function recRow(r, ds) {
+  const done = recDone(r, ds), st = recStreak(r);
+  return `<li class="task${done ? ' done' : ''}">
+    <button class="chk${done ? ' on' : ''}" onclick="A.toggleRec('${r.id}')" aria-label="Done"></button>
+    <i class="catdot" style="background:${catColor(r.cat)}"></i>
+    <div class="t"><span>${esc(r.title)}</span><div class="meta"><span class="rec">↻ ${esc(recLabel(r))}</span>${st > 1 ? ` · <b class="streak">${st} ${r.freq === 'weekly-any' || (r.freq === 'weekly' && (r.days || []).length === 1) ? 'week' : r.freq === 'weekly' ? 'in a row' : 'day'}${r.freq === 'weekly' && (r.days || []).length > 1 ? '' : ' streak'}</b>` : ''} · ${esc(r.cat || '')}${r.link ? ` · <a href="${esc(r.link)}" target="_blank">open ↗</a>` : ''}</div></div>
+    <button class="ghost sm" onclick="A.editRec('${r.id}')" title="Edit">✎</button>
+  </li>`;
+}
 function tasksPanel() {
   const t = today(), sug = suggestions();
   const open = D.tasks.filter(x => !x.done);
   const overdue = open.filter(x => x.due && x.due < t), dueToday = open.filter(x => x.due === t), anytime = open.filter(x => !x.due);
   const upcoming = open.filter(x => x.due && x.due > t).sort((a, b) => a.due < b.due ? -1 : 1);
   const doneToday = D.tasks.filter(x => x.done && x.doneAt && x.doneAt.startsWith(t));
+  const recToday = D.recurring.filter(r => recDue(r, t)).sort((a, b) => recDone(a, t) - recDone(b, t));
+  const recOther = D.recurring.filter(r => !recDue(r, t));
+  const recLeft = recToday.filter(r => !recDone(r, t)).length;
   const grp = (label, arr) => arr.length ? `<div class="grp">${label} · ${arr.length}</div><ul class="tasklist">${arr.map(taskRow).join('')}</ul>` : '';
-  return `<header><h2>Tasks</h2><span class="small muted">${overdue.length + dueToday.length + anytime.length} open today</span></header>
+  const dueDow = pd(S.ntDue || t).toLocaleDateString(undefined, { weekday: 'long' });
+  return `<header><h2>Tasks</h2><span class="small muted">${overdue.length + dueToday.length + anytime.length + recLeft} open today</span></header>
   <div class="addrow">
     <input type="text" id="nt-title" placeholder="Add a task…" onkeydown="if(event.key==='Enter')A.addTask()">
     <select id="nt-cat">${catNames().map(c => `<option>${esc(c)}</option>`).join('')}</select>
-    <input type="date" id="nt-due" value="${t}">
+    <input type="date" id="nt-due" value="${S.ntDue || t}" onchange="S.ntDue=this.value;const o=document.querySelector('#nt-rep option[value=weekly]');if(o)o.textContent='Weekly on '+pd(this.value||today()).toLocaleDateString(undefined,{weekday:'long'})+'s'">
+    <select id="nt-rep" title="Repeat">
+      <option value="once">Doesn't repeat</option><option value="daily">Every day</option><option value="weekdays">Weekdays (Mon–Fri)</option>
+      <option value="weekly">Weekly on ${dueDow}s</option><option value="weekly-any">Once a week (any day)</option></select>
     <button class="primary" onclick="A.addTask()">Add</button>
   </div>
   ${sug.length ? `<div class="sug"><div class="sug-h">✦ Suggested from your calendar, email and deadlines (${sug.length})<span class="spacer"></span>${sug.length > 1 ? `<button class="sm ghost" onclick="A.acceptAll()">Add all</button>` : ''}</div>
@@ -842,27 +920,45 @@ function tasksPanel() {
       <div class="t"><span>${esc(s.title)}</span><div class="meta">${esc(s.why)}${s.link ? ` · <a href="${esc(s.link)}" target="_blank">open ↗</a>` : ''}</div></div>
       <button class="sm" onclick="A.acceptSug('${esc(s.id)}')" title="Add to my tasks">＋ Add</button>
       <button class="sm ghost" onclick="A.dismissSug('${esc(s.id)}')" title="Dismiss">✕</button></li>`).join('')}</ul></div>` : ''}
-  ${grp('Overdue', overdue)}${grp('Today', dueToday)}${grp('Anytime', anytime)}
-  ${!overdue.length && !dueToday.length && !anytime.length ? `<div class="empty">No tasks for today. Add one above or accept a suggestion.</div>` : ''}
-  ${upcoming.length ? `<div class="grp" style="cursor:pointer" onclick="A.toggleUpcoming()">${S.showUpcoming ? '▾' : '▸'} Upcoming · ${upcoming.length}</div>${S.showUpcoming ? `<ul class="tasklist">${upcoming.map(taskRow).join('')}</ul>` : ''}` : ''}
+  ${grp('Overdue', overdue)}${grp('Today', dueToday)}
+  ${recToday.length ? `<div class="grp">Recurring · ${recToday.length - recLeft} of ${recToday.length} done</div><ul class="tasklist">${recToday.map(r => recRow(r, t)).join('')}</ul>` : ''}
+  ${grp('Anytime', anytime)}
+  ${!overdue.length && !dueToday.length && !anytime.length && !recToday.length ? `<div class="empty">No tasks for today. Add one above or accept a suggestion.</div>` : ''}
+  ${upcoming.length ? `<div class="grp clickable" onclick="A.toggleUpcoming()">${S.showUpcoming ? '▾' : '▸'} Upcoming · ${upcoming.length}</div>${S.showUpcoming ? `<ul class="tasklist">${upcoming.map(taskRow).join('')}</ul>` : ''}` : ''}
+  ${recOther.length ? `<div class="grp clickable" onclick="A.expand('recAll')">${S.expanded.recAll ? '▾' : '▸'} Other recurring · ${recOther.length}</div>${S.expanded.recAll ? `<ul class="tasklist">${recOther.map(r => `<li class="task"><i class="catdot" style="background:${catColor(r.cat)}"></i><div class="t"><span>${esc(r.title)}</span><div class="meta"><span class="rec">↻ ${esc(recLabel(r))}</span>${r.paused ? ' · paused' : ` · next ${relDue(recNext(r))}`}</div></div><button class="ghost sm" onclick="A.editRec('${r.id}')" title="Edit">✎</button></li>`).join('')}</ul>` : ''}` : ''}
   ${grp('Done today', doneToday)}`;
 }
+/* additive entry: type an amount, press Add; undo removes the last addition */
+function adder(d, k, unit, goal, color, extra = '') {
+  const h = H(d), tot = +h[k] || 0, log = h[k + 'Log'] || (tot ? [tot] : []), last = log.length ? log[log.length - 1] : null;
+  return `<div class="adder">
+    <div class="row nowrap">
+      <input type="number" inputmode="decimal" id="add-${k}" placeholder="+ ${unit}" onkeydown="if(event.key==='Enter')A.add('${d}','${k}')">
+      <button class="sm primary" onclick="A.add('${d}','${k}')">Add</button>
+      <button class="sm ghost" onclick="A.undo('${d}','${k}')" ${last == null ? 'disabled' : ''} title="${last == null ? 'Nothing to undo' : `Undo last entry (+${last} ${unit})`}">↶ Undo</button>
+    </div>
+    <div class="row nowrap" style="margin-top:6px">
+      ${goal ? `<div class="meter" style="flex:1"><i style="width:${Math.min(100, tot / goal * 100)}%;background:${color}"></i></div>` : `${extra}<span class="spacer"></span>`}
+      <span class="tot num" data-tip="${log.length ? esc(log.map(x => '+' + x).join('  ')) : 'nothing logged yet'}"><b>${fmtN(tot)}</b>${goal ? `<span class="muted"> / ${fmtN(goal)} ${unit}</span>` : ` <span class="muted">${unit} today</span>`}</span>
+    </div>
+  </div>`;
+}
+const fmtN = n => (Math.round(n * 10) / 10).toLocaleString();
 function habitForm() {
   const d = S.habitDate, h = H(d), g = D.settings.goals, isT = d === today();
-  const bar = (v, goal, col) => `<div class="meter" style="flex:1;min-width:60px"><i style="width:${Math.min(100, (v || 0) / goal * 100)}%;background:${col}"></i></div>`;
   const scrH = isNum(h.screen) ? Math.floor(h.screen / 60) : '', scrM = isNum(h.screen) ? h.screen % 60 : '';
   return `<header><h2>Check-in</h2>
     <button class="sm ghost" onclick="A.habitDay(-1)">‹</button><span class="small num">${isT ? 'Today' : fmtD(d, { weekday: 'short', month: 'short', day: 'numeric' })}</span>
     <button class="sm ghost" onclick="A.habitDay(1)" ${isT ? 'disabled' : ''}>›</button></header>
   <div class="hf">
-    <label>Calories</label><div class="row nowrap"><input type="number" inputmode="numeric" value="${h.cal ?? ''}" onchange="A.setHabit('${d}','cal',this.value)">${bar(h.cal, g.cal, 'var(--c2)')}<span class="small muted num">/ ${g.cal}</span></div>
-    <label>Protein (g)</label><div class="row nowrap"><input type="number" inputmode="numeric" value="${h.protein ?? ''}" onchange="A.setHabit('${d}','protein',this.value)">${bar(h.protein, g.protein, 'var(--c7)')}<span class="small muted num">/ ${g.protein}</span></div>
+    <label>Calories</label>${adder(d, 'cal', 'kcal', g.cal, 'var(--c2)')}
+    <label>Protein</label>${adder(d, 'protein', 'g', g.protein, 'var(--c7)')}
+    <label>Meditation</label>${adder(d, 'med', 'min', 0, '', isT ? `<button class="sm" id="timerBtn" onclick="A.timer()">${L.timer ? '■ Stop <span id="timerTxt"></span>' : '▶ Timer'}</button>` : '')}
     <label>Workout</label><div class="row nowrap"><button class="toggle${h.workout ? ' on' : ''}" onclick="A.toggleWorkout('${d}')">${h.workout ? '✓ Done' : 'Not yet'}</button><input type="text" style="flex:1" placeholder="what (optional)" value="${esc(h.workoutNote || '')}" onchange="A.setHabit('${d}','workoutNote',this.value)"></div>
-    <label>Meditation</label><div class="row nowrap"><input type="number" inputmode="numeric" value="${h.med ?? ''}" onchange="A.setHabit('${d}','med',this.value)"><span class="small muted">min</span>
-      ${isT ? `<button class="sm" id="timerBtn" onclick="A.timer()">${L.timer ? '■ Stop <span id="timerTxt"></span>' : '▶ Timer'}</button>` : ''}</div>
     <label>Screen time</label><div class="row nowrap"><input type="number" id="scrH" style="width:56px" value="${scrH}" placeholder="h" onchange="A.setScreen('${d}')"><span class="small muted">h</span><input type="number" id="scrM" style="width:56px" value="${scrM}" placeholder="m" onchange="A.setScreen('${d}')"><span class="small muted">m</span>
       <input type="text" style="flex:1;min-width:60px" placeholder="top app" value="${esc(h.screenTop || '')}" onchange="A.setHabit('${d}','screenTop',this.value)"></div>
-  </div>`;
+  </div>
+  <div class="small faint" style="margin-top:8px">Type an amount and press Add to add it to the day's total. Undo removes the last entry. Screen time is the day's total from your iPhone.</div>`;
 }
 function weekSoFar() {
   const wk = ymd(weekStart(new Date())), { tot } = weekAlloc(wk);
@@ -973,11 +1069,12 @@ function vJob() {
   const wk = ymd(weekStart(new Date())), wkEnd = ymd(addDays(pd(wk), 6)), g = D.settings.goals;
   const active = D.companies.filter(c => c.stage !== 'Closed' && c.stage !== 'Interested');
   const interviewing = D.companies.filter(c => c.stage === 'Interview' || c.stage === 'Assessment');
-  const appsWk = D.companies.filter(c => c.applied && c.applied >= wk && c.applied <= wkEnd).length;
-  const chatsWk = S.events.filter(e => catRole(e.cat) === 'job' && ymd(e.start) >= wk && ymd(e.start) <= wkEnd && /coffee|chat|call|interview|meet/i.test(e.title)).length;
+  const appsWk = weekSum('apps', wk), chatsWk = weekSum('chats', wk);
+  const chatsCal = S.events.filter(e => catRole(e.cat) === 'job' && ymd(e.start) >= wk && ymd(e.start) <= wkEnd && /coffee|chat|call|interview|meet/i.test(e.title)).length;
   const jobMin = roleMin(weekAlloc(wk).tot, 'job');
   const owe = D.contacts.filter(c => contactStatus(c).key === 'owe').length;
-  const tile = (lbl, val, sub, tip = '') => `<div class="tile" ${tip ? `data-tip="${esc(tip)}"` : ''}><div class="lbl">${lbl}</div><div class="val num">${val}</div><div class="sub">${sub}</div></div>`;
+  const tile = (lbl, val, sub, tip = '', act = '') => `<div class="tile" ${tip ? `data-tip="${esc(tip)}"` : ''}><div class="lbl">${lbl}</div><div class="val num">${val}</div><div class="sub">${sub}</div>${act ? `<div class="row nowrap" style="margin-top:8px">${act}</div>` : ''}</div>`;
+  const bump = k => `<button class="sm primary" onclick="A.bump('${k}')" title="Add one">＋1</button><button class="sm ghost" onclick="A.unbumpWeek('${k}')" title="Undo the last one this week">↶ Undo</button>`;
   return `
   <div class="hero"><div><h1>${esc(D.settings.labels.job)}</h1><div class="muted">Pipeline, contacts and correspondence</div></div><span class="spacer"></span>
     <div class="row"><button onclick="A.openSettings('goals')">Targets</button><button onclick="A.edit('company','')">＋ Position</button><button onclick="A.edit('contact','')">＋ Contact</button>
@@ -985,8 +1082,8 @@ function vJob() {
   <div class="grid g6" style="margin-bottom:14px">
     ${tile('Active applications', active.length, `${D.companies.filter(c => c.stage === 'Interested').length} on the watchlist`)}
     ${tile('Assessment / interview', interviewing.length, `${D.companies.filter(c => c.stage === 'Offer').length} offers`)}
-    ${tile('Applied this week', `${appsWk}<small>/ ${g.apps}</small>`, appsWk >= g.apps ? '✓ target met' : `${g.apps - appsWk} to go`, 'Positions whose “Applied on” date is this week')}
-    ${tile('Chats this week', `${chatsWk}<small>/ ${g.chats}</small>`, 'from Job Search calendar', 'Job Search calendar events this week with coffee/chat/call/interview/meet in the title')}
+    ${tile('Applied this week', `${appsWk}<small>/ ${g.apps}</small>`, appsWk >= g.apps ? '✓ target met' : `${g.apps - appsWk} to go`, 'Press ＋1 each time you apply. Moving a position to “Applied” counts automatically.', bump('apps'))}
+    ${tile('Chats this week', `${chatsWk}<small>/ ${g.chats}</small>`, chatsWk >= g.chats ? '✓ target met' : `${chatsCal} chat-like events on your calendar`, 'Press ＋1 after each networking chat or call.', bump('chats'))}
     ${tile('Job-search hours', `${h1(jobMin)}<small>/ ${roleTarget('job')}</small>`, 'this week, from calendar')}
     ${tile('Replies owed', owe, owe ? '↩ see contacts below' : '✓ inbox clear')}
   </div>
@@ -1339,7 +1436,10 @@ window.A = {
   toggleUpcoming() { S.showUpcoming = !S.showUpcoming; render(); },
   addTask() {
     const title = $('#nt-title').value.trim(); if (!title) return;
-    D.tasks.push({ id: uid(), title, cat: $('#nt-cat').value, due: $('#nt-due').value, done: false, createdAt: Date.now() }); save();
+    const rep = $('#nt-rep').value, due = $('#nt-due').value, cat = $('#nt-cat').value;
+    if (rep === 'once') D.tasks.push({ id: uid(), title, cat, due, done: false, createdAt: Date.now() });
+    else { const start = due && due > today() ? due : today(); D.recurring.push({ id: uid(), title, cat, freq: rep, days: [dow(due || today())], created: start, done: [], paused: false, link: '' }); toast(`Recurring: ${recLabel(D.recurring[D.recurring.length - 1])}.`); }
+    save();
     setTimeout(() => $('#nt-title')?.focus(), 0);
   },
   toggleTask(id) {
@@ -1351,17 +1451,71 @@ window.A = {
   editTask(id) {
     const t = D.tasks.find(x => x.id === id);
     openModal(`<h2>Edit task</h2><div class="form"><label>Task</label><input id="et-title" value="${esc(t.title)}"><label>Category</label><select id="et-cat">${catNames().map(c => `<option ${c === t.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <label>Due</label><input type="date" id="et-due" value="${t.due || ''}"><label>Link</label><input id="et-link" value="${esc(t.link || '')}"></div>
+      <label>Due</label><input type="date" id="et-due" value="${t.due || ''}"><label>Link</label><input id="et-link" value="${esc(t.link || '')}">
+      <label>Repeat</label><select id="et-rep"><option value="once">Doesn't repeat</option><option value="daily">Every day</option><option value="weekdays">Weekdays (Mon–Fri)</option><option value="weekly">Weekly on the due date's weekday</option><option value="weekly-any">Once a week (any day)</option></select></div>
       <div class="mfoot"><button style="color:var(--crit);margin-right:auto" onclick="A.delTask('${id}')">Delete</button><button onclick="A.closeModal()">Cancel</button><button class="primary" onclick="A.saveTask('${id}')">Save</button></div>`);
   },
-  saveTask(id) { const t = D.tasks.find(x => x.id === id); t.title = $('#et-title').value.trim() || t.title; t.cat = $('#et-cat').value; t.due = $('#et-due').value; t.link = $('#et-link').value.trim(); closeModal(); save(); },
+  saveTask(id) {
+    const t = D.tasks.find(x => x.id === id); t.title = $('#et-title').value.trim() || t.title; t.cat = $('#et-cat').value; t.due = $('#et-due').value; t.link = $('#et-link').value.trim();
+    const rep = $('#et-rep').value;
+    if (rep !== 'once') { D.recurring.push({ id: uid(), title: t.title, cat: t.cat, freq: rep, days: [dow(t.due || today())], created: today(), done: [], paused: false, link: t.link }); D.tasks = D.tasks.filter(x => x.id !== id); }
+    closeModal(); save();
+  },
   delTask(id) { D.tasks = D.tasks.filter(x => x.id !== id); closeModal(); save(); },
   acceptSug(id) { const s = suggestions().find(x => x.id === id); if (!s) return; D.tasks.push({ id: uid(), title: s.title, cat: s.cat, due: s.due || today(), link: s.link || '', sourceId: s.id, ref: s.ref || null, done: false, createdAt: Date.now() }); save(); },
   acceptAll() { for (const s of suggestions().slice(0, 12)) D.tasks.push({ id: uid(), title: s.title, cat: s.cat, due: s.due || today(), link: s.link || '', sourceId: s.id, ref: s.ref || null, done: false, createdAt: Date.now() }); save(); },
   dismissSug(id) { D.dismissed.push(id); if (D.dismissed.length > 800) D.dismissed = D.dismissed.slice(-600); save(); },
+  add(d, k) {
+    const el = $('#add-' + k); const n = parseFloat(el && el.value);
+    if (!n || isNaN(n)) { el && el.focus(); return; }
+    addTo(d, k, n); save(); setTimeout(() => $('#add-' + k)?.focus(), 0);
+  },
+  undo(d, k) { const n = undoFrom(d, k); if (n != null) { save(); toast(`Removed the last entry (+${n}).`); } },
+  bump(k) { addTo(today(), k, 1); save(); },
+  unbumpWeek(k) {
+    const wk = ymd(weekStart(new Date()));
+    for (let i = 6; i >= 0; i--) { const ds = ymd(addDays(pd(wk), i)); if (ds > today()) continue; if (+H(ds)[k] > 0) { undoFrom(ds, k); save(); toast('Removed one.'); return; } }
+    toast('Nothing logged this week to undo.');
+  },
+  toggleRec(id) {
+    const r = D.recurring.find(x => x.id === id), t = today(); if (!r) return;
+    if (recDone(r, t)) {
+      if (r.freq === 'weekly-any') { const ws = ymd(weekStart(new Date())), we = ymd(addDays(pd(ws), 6)); r.done = r.done.filter(x => x < ws || x > we); }
+      else r.done = r.done.filter(x => x !== t);
+    } else r.done.push(t);
+    if (r.done.length > 1200) r.done = r.done.slice(-1000);
+    save();
+  },
+  editRec(id) {
+    const r = D.recurring.find(x => x.id === id); if (!r) return;
+    openModal(`<h2>Recurring task</h2><div class="form">
+      <label>Task</label><input id="er-title" value="${esc(r.title)}">
+      <label>Category</label><select id="er-cat">${catNames().map(c => `<option ${c === r.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <label>Repeats</label><select id="er-freq" onchange="document.getElementById('er-days-row').style.display=this.value==='weekly'?'':'none'">
+        ${[['daily', 'Every day'], ['weekdays', 'Weekdays (Mon–Fri)'], ['weekly', 'On specific days'], ['weekly-any', 'Once a week (any day)']].map(([v, l]) => `<option value="${v}" ${r.freq === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <label id="er-days-l">Days</label><div id="er-days-row" class="row" style="${r.freq === 'weekly' ? '' : 'display:none'}">${DOW.map((n, i) => `<label class="daychip"><input type="checkbox" value="${i}" ${(r.days || []).includes(i) ? 'checked' : ''}>${n}</label>`).join('')}</div>
+      <label>Link</label><input id="er-link" value="${esc(r.link || '')}">
+      <label>Paused</label><div><input type="checkbox" id="er-paused" ${r.paused ? 'checked' : ''} style="width:auto"></div>
+      <label>History</label><div class="small muted">Started ${fmtD(r.created, { month: 'short', day: 'numeric', year: 'numeric' })} · done ${r.done.length} time${r.done.length === 1 ? '' : 's'} · current streak ${recStreak(r)}</div>
+    </div>
+    <div class="mfoot"><button style="color:var(--crit);margin-right:auto" onclick="A.delRec('${id}')">Delete</button><button onclick="A.closeModal()">Cancel</button><button class="primary" onclick="A.saveRec('${id}')">Save</button></div>`);
+  },
+  saveRec(id) {
+    const r = D.recurring.find(x => x.id === id);
+    r.title = $('#er-title').value.trim() || r.title; r.cat = $('#er-cat').value; r.freq = $('#er-freq').value;
+    r.days = [...document.querySelectorAll('#er-days-row input:checked')].map(x => +x.value);
+    if (r.freq === 'weekly' && !r.days.length) { toast('Pick at least one day.'); return; }
+    r.link = $('#er-link').value.trim(); r.paused = $('#er-paused').checked; closeModal(); save();
+  },
+  delRec(id) { if (!confirm('Delete this recurring task and its history?')) return; D.recurring = D.recurring.filter(x => x.id !== id); closeModal(); save(); },
   // habits
   habitDay(n) { const d = ymd(addDays(pd(S.habitDate), n)); if (d > today()) return; S.habitDate = d; render(); },
-  setHabit(d, k, v) { const h = D.habits[d] || (D.habits[d] = {}); if (v === '' || v == null) delete h[k]; else h[k] = (k === 'workoutNote' || k === 'screenTop') ? v : +v; save(); },
+  setHabit(d, k, v) {
+    const h = D.habits[d] || (D.habits[d] = {});
+    if (v === '' || v == null) delete h[k]; else h[k] = (k === 'workoutNote' || k === 'screenTop') ? v : +v;
+    if (['cal', 'protein', 'med', 'apps', 'chats'].includes(k)) h[k + 'Log'] = isNum(h[k]) && +h[k] > 0 ? [+h[k]] : [];
+    save();
+  },
   setScreen(d) { const hh = $('#scrH').value, mm = $('#scrM').value; const h = D.habits[d] || (D.habits[d] = {}); if (hh === '' && mm === '') delete h.screen; else h.screen = (+hh || 0) * 60 + (+mm || 0); save(); },
   toggleWorkout(d) { const h = D.habits[d] || (D.habits[d] = {}); h.workout = !h.workout; save(); },
   editMed(d) {
@@ -1373,7 +1527,7 @@ window.A = {
   timer() {
     if (!L.timer) { L.timer = Date.now(); saveLocal(); render(); return; }
     const min = Math.round((Date.now() - L.timer) / 60000); L.timer = null; saveLocal(); clearInterval(timerInt);
-    if (min > 0) { const h = D.habits[today()] || (D.habits[today()] = {}); h.med = (+h.med || 0) + min; toast(`Added ${min} min of meditation.`); save(); } else { toast('Under a minute, so nothing was logged.'); render(); }
+    if (min > 0) { addTo(today(), 'med', min); toast(`Added ${min} min of meditation.`); save(); } else { toast('Under a minute, so nothing was logged.'); render(); }
   },
   month(which, n) { const k = which === 'w' ? 'wMonth' : 'mMonth'; const d = pd(S[k] + '-01'); d.setMonth(d.getMonth() + n); const m = ymd(d).slice(0, 7); if (m > today().slice(0, 7)) return; S[k] = m; render(); },
   logBody(k) { const el = $('#bl-' + k); const v = parseFloat(el.value); if (isNaN(v)) return; const arr = D.body[k] || (D.body[k] = []); const t = today(); const ex = arr.find(x => x.date === t); if (ex) ex.val = v; else arr.push({ date: t, val: v }); save(); },
@@ -1398,7 +1552,7 @@ window.A = {
   setGC(cid, i, k, v) { const c = findC(cid), old = c.gradeCats[i].name; c.gradeCats[i][k] = k === 'weight' ? +v || 0 : v; if (k === 'name') c.items.forEach(it => { if (it.category === old) it.category = v; }); save(); },
   delGC(cid, i) { findC(cid).gradeCats.splice(i, 1); save(); },
   // job
-  setStage(id, st) { const c = D.companies.find(x => x.id === id); c.stage = st; if (st === 'Applied' && !c.applied) c.applied = today(); save(); },
+  setStage(id, st) { const c = D.companies.find(x => x.id === id); c.stage = st; if (st === 'Applied' && !c.applied) { c.applied = today(); addTo(today(), 'apps', 1); toast(`Counted 1 application (${c.company}).`); } save(); },
   setContact(id, k, v) { const c = D.contacts.find(x => x.id === id); c[k] = v; save(k === 'notes'); },
   async expandContact(id) {
     S.expanded['p:' + id] = !S.expanded['p:' + id]; render();
@@ -1418,7 +1572,7 @@ window.A = {
     if (kind === 'term' && (!vals.start || !vals.end)) { toast('A term needs a first and last day.'); return; }
     if (id) Object.assign(F.list().find(x => x.id === id), vals);
     else { const base = typeof F.init === 'function' ? F.init() : { ...F.init }; const o = { id: uid(), ...base, ...vals }; F.list().push(o); if (kind === 'term') D.activeTermId = o.id; if (kind === 'contact' && o.email && gReady()) setTimeout(() => A.syncContacts(), 50); }
-    if (kind === 'company' && vals.stage === 'Applied') { const c = F.list().find(x => x.id === id) || F.list()[F.list().length - 1]; if (!c.applied) c.applied = today(); }
+    if (kind === 'company' && vals.stage === 'Applied') { const c = F.list().find(x => x.id === id) || F.list()[F.list().length - 1]; if (!c.applied) { c.applied = today(); addTo(today(), 'apps', 1); } }
     closeModal(); save();
   },
   del(kind, id) {
